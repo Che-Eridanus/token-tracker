@@ -222,9 +222,10 @@ tt monthly --theme nord  # 任意报表临时换主题渲染（不持久化、�
 
 1. **选语言** — 中文 / English（落 `~/.config/token-tracker/config.json`）
 2. **选配色主题** — 6 套主题上下键选择，每个选项右侧内联色板预览
-3. **接管 Claude Code 状态栏** — Yes/No（仅检测到 Claude Code 时；已有自定义 statusLine 会先备份、选 No 完全不碰）
-4. **启用 Codex 伪 statusline** — Yes/No（仅检测到 Codex 时）
-5. **启用 Kimi Code 状态栏** — Yes/No（仅检测到 Kimi Code 时；已有自定义 `status_line.command` 默认不覆盖）
+3. **安装 Grok Build 侧边栏** — Yes/No（仅检测到 Grok 时；Grok 没有官方 StatusLine，周额度自动读取，不提供伪状态栏）
+4. **接管 Claude Code 状态栏** — Yes/No（仅检测到 Claude Code 时；已有自定义 statusLine 会先备份、选 No 完全不碰）
+5. **启用 Codex 伪 statusline** — Yes/No（仅检测到 Codex 时）
+6. **启用 Kimi Code 状态栏** — Yes/No（仅检测到 Kimi Code 时；已有自定义 `status_line.command` 默认不覆盖）
 
 CI / 非 tty 环境（Docker / 脚本 / `curl|bash`）自动按**推荐默认**配置：语言跟随系统设置、主题 mocha、组件默认开启但**不替换已有自定义 statusLine**。装好后想改任何一项，再跑一次 `tt setup` 即可。
 

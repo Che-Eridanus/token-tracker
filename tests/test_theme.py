@@ -284,6 +284,7 @@ def test_run_wizard_saves_theme(tmp_path, monkeypatch):
     monkeypatch.setattr(wizard, "_has_cc", lambda: True)
     monkeypatch.setattr(wizard, "_has_codex", lambda: True)
     monkeypatch.setattr(wizard, "_has_kimi", lambda: False)
+    monkeypatch.setattr(wizard, "_has_grok", lambda: False)
     selects = iter(["zh", "nord", "Yes", "Yes"])
     monkeypatch.setattr("questionary.select", lambda *a, **k: _FakeQ(next(selects)))
     monkeypatch.setattr(wizard, "setup", lambda **kw: None)  # 不真落地配置

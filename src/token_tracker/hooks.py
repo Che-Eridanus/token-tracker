@@ -22,15 +22,22 @@ _GROK = grok_home()      # GROK_HOME 覆盖 / ~/.grok
 
 @dataclass
 class SetupComponents:
-    """组件开关。CC statusLine 接管、Codex 伪 statusline（Stop hook）与 Kimi statusline
-    （tui.toml [status_line].command）均为可选组件，意图持久化到 config.json。"""
+    """组件开关。CC statusLine 接管、Codex 伪 statusline（Stop hook）、Kimi statusline
+    与 Grok 侧边栏均为可选组件，意图持久化到 config.json。
+    Grok TUI 没有官方 StatusLine，向导问的是 sidebar Skill，不是伪状态栏。"""
     cc_statusline: bool = True
     codex_faux_statusline: bool = True
     kimi_statusline: bool = True
+    grok_sidebar: bool = True
 
     @classmethod
     def all_on(cls) -> "SetupComponents":
-        return cls(cc_statusline=True, codex_faux_statusline=True, kimi_statusline=True)
+        return cls(
+            cc_statusline=True,
+            codex_faux_statusline=True,
+            kimi_statusline=True,
+            grok_sidebar=True,
+        )
 
 # tt 自己的产物（statusline 脚本 + 缓存 + 备份）集中放 ~/.config/token-tracker（XDG，跟 theme/lang 同处）；
 # settings.json / config.toml 是「改 agent 自己的配置」、必须留 agent 目录。statusLine/hook 的 command
@@ -170,6 +177,13 @@ def kimi_statusline_active() -> bool:
     return sidebar_install.kimi_statusline_hook_present()
 
 
+def grok_sidebar_active() -> bool:
+    """双因素：用户意图 AND Skill / Hook 已装好。Grok 没有官方 StatusLine。"""
+    if config.grok_sidebar_intent() is not True:
+        return False
+    return sidebar_install.grok_skill_managed() or sidebar_install.grok_hooks_present()
+
+
 # 迁移 / 卸载时定位 tt 旧版追加的整段 [[hooks.Stop]]——
 # 同时认新（codex-statusline）/ 旧（tt-statusline）两种特征码。
 # command 值兼容三代形态：双引号 basic string（最老）、单引号 literal 裸拼接（0.4.x）、
@@ -284,7 +298,11 @@ def recommended_components() -> SetupComponents:
     else:
         kimi_intent = config.kimi_statusline_intent()
         kimi = kimi_intent if kimi_intent is not None else True
-    return SetupComponents(cc_statusline=cc, codex_faux_statusline=codex, kimi_statusline=kimi)
+    grok_intent = config.grok_sidebar_intent()
+    grok = grok_intent if grok_intent is not None else True
+    return SetupComponents(
+        cc_statusline=cc, codex_faux_statusline=codex, kimi_statusline=kimi, grok_sidebar=grok
+    )
 
 
 def is_setup() -> bool:
@@ -319,10 +337,12 @@ def is_setup() -> bool:
             return False
         if intent and not kimi_statusline_active():
             return False
-    # Grok 无可选组件：只有 Grok 时必须跑过一次 setup（setup_version>0），才会装 sidebar Skill。
-    # 与其它 agent 共存时不挡 is_setup——Skill 由 needs_update / update_hook 静默补上。
-    if has_grok and not has_cc and not has_codex and not has_kimi and config.setup_version() < 1:
-        return False
+    if has_grok:
+        intent = config.grok_sidebar_intent()
+        if intent is None:
+            return False
+        if intent and not grok_sidebar_active():
+            return False
     return True
 
 
@@ -475,8 +495,7 @@ def needs_update() -> bool:
     if os.path.isdir(_KIMI) and config.setup_version() >= 4:
         if sidebar_install.kimi_skill_needs_sync() or sidebar_install.kimi_hooks_need_sync():
             return True
-    # Grok 无可选 statusline 组件：Skill + UserPromptSubmit hook 随检测到 ~/.grok 即纳入自动同步
-    if os.path.isdir(_GROK):
+    if os.path.isdir(_GROK) and config.grok_sidebar_intent() is True:
         if sidebar_install.grok_skill_needs_sync() or sidebar_install.grok_hooks_need_sync():
             return True
     # setup_version 5 起，Kimi statusline（tui.toml [status_line].command）也属于 setup 产物。
@@ -506,8 +525,8 @@ def update_hook() -> None:
         _setup_codex_sidebar(quiet=True)
     if os.path.isdir(_KIMI) and config.setup_version() >= 4:
         _setup_kimi_sidebar(quiet=True)
-    if os.path.isdir(_GROK):
-        _setup_grok_sidebar(quiet=True)
+    if os.path.isdir(_GROK) and config.grok_sidebar_intent() is True:
+        _setup_grok_sidebar(SetupComponents(grok_sidebar=True), quiet=True)
     # 意图为 True 才收敛 Kimi statusline（重烘焙脚本 + 同步 tui command）；
     # 损坏 tui.toml 自动更新绝不覆盖，只在显式 setup 时提示（同 hooks.json 哲学）。
     if (
@@ -568,7 +587,7 @@ def setup(auto: bool = False, components: SetupComponents | None = None, quiet: 
             p(f"[dim]{t('kimi_not_found')}[/dim]")
 
     if has_grok:
-        _setup_grok_sidebar(quiet)
+        _setup_grok_sidebar(components, quiet)
     else:
         if not auto:
             p(f"[dim]{t('grok_not_found')}[/dim]")
@@ -792,10 +811,19 @@ def _setup_kimi_sidebar(quiet: bool = False) -> None:
         p(f"[dim]{t('kimi_hook_hint')}[/dim]")
 
 
-def _setup_grok_sidebar(quiet: bool = False) -> None:
-    """Grok 端：安装 ~/.grok/skills 下的 tt-sidebar Skill + ~/.grok/hooks/tt-sidebar.json
-    的 UserPromptSubmit hook。Grok TUI 没有官方自定义 statusline，只装 sidebar。"""
+def _setup_grok_sidebar(components: SetupComponents, quiet: bool = False) -> None:
+    """Grok 端：按意图装/卸 ~/.grok/skills 的 tt-sidebar Skill + hooks/tt-sidebar.json。
+    Grok TUI 没有官方自定义 statusline，不提供伪状态栏选项。"""
     p = (lambda *a, **k: None) if quiet else get_console().print
+    config.save_grok_sidebar(components.grok_sidebar)
+    if not components.grok_sidebar:
+        try:
+            sidebar_install.uninstall_grok_skill()
+            sidebar_install.uninstall_grok_hooks()
+        except ValueError:
+            pass
+        p(f"[dim]{t('grok_sidebar_skipped')}[/dim]")
+        return
     try:
         skill_changed = sidebar_install.install_grok_skill()
     except FileExistsError:

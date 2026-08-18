@@ -191,6 +191,17 @@ def kimi_statusline_intent() -> bool | None:
     return val if isinstance(val, bool) else None
 
 
+def save_grok_sidebar(enabled: bool) -> None:
+    """wizard 选完后写入意图（Grok 无官方 StatusLine，问的是 tt-sidebar Skill / Hook）。"""
+    _save_field("grok_sidebar", bool(enabled))
+
+
+def grok_sidebar_intent() -> bool | None:
+    """读用户对 Grok 侧边栏的意图。严格 bool；非 bool / 缺字段 → None（视为没表达）。"""
+    val = load_config().get("grok_sidebar")
+    return val if isinstance(val, bool) else None
+
+
 # --- setup 引导版本（老用户升级后重新引导一次的判定依据） ---
 
 

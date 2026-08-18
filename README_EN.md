@@ -175,8 +175,9 @@ The first time you run `tt` (or run `tt setup` in a standalone terminal), an **i
 
 1. **Pick a language** — 中文 / English (saved to `~/.config/token-tracker/config.json`)
 2. **Pick a color theme** — 6 themes with an inline color swatch on each option
-3. **Take over Claude Code status line** — Yes/No (only when Claude Code is detected; an existing custom statusLine is backed up first, and picking No leaves it untouched)
-4. **Enable Codex faux statusline** — Yes/No (only when Codex is detected)
+3. **Install Grok Build sidebar** — Yes/No (only when Grok is detected; Grok has no official StatusLine, weekly quota is automatic, no faux statusline)
+4. **Take over Claude Code status line** — Yes/No (only when Claude Code is detected; an existing custom statusLine is backed up first, and picking No leaves it untouched)
+5. **Enable Codex faux statusline** — Yes/No (only when Codex is detected)
 5. **Enable Kimi Code status line** — Yes/No (only when Kimi Code is detected; an existing custom `status_line.command` is never overwritten by default)
 
 CI / non-tty environments (Docker / scripts / `curl|bash`) auto-install with **recommended defaults**: language follows the system setting, theme mocha, components on by default but **an existing custom statusLine is never replaced**. To change anything later, just run `tt setup` again.

@@ -1091,6 +1091,29 @@ def test_setup_default_components_no_hijack(tmp_path, monkeypatch):
     assert hooks.needs_update() is False
 
 
+def test_ask_components_asks_grok_before_codex(monkeypatch):
+    # 有 Grok + Codex、无 CC：先问 Grok 侧边栏，再问 Codex 伪状态栏（不能把 Grok 套成 Codex 问法）。
+    from token_tracker import wizard
+    asked: list = []
+    monkeypatch.setattr(wizard, "_has_grok", lambda: True)
+    monkeypatch.setattr(wizard, "_has_cc", lambda: False)
+    monkeypatch.setattr(wizard, "_has_codex", lambda: True)
+    monkeypatch.setattr(wizard, "_has_kimi", lambda: False)
+    monkeypatch.setattr(
+        wizard, "recommended_components",
+        lambda: hooks.SetupComponents(grok_sidebar=True, codex_faux_statusline=False),
+    )
+    monkeypatch.setattr(
+        wizard, "_ask_yes_no",
+        lambda message, default: asked.append((message, default)) or default,
+    )
+    c = wizard.ask_components(step_prefix_fn=lambda i: f"[{i}] ")
+    assert [d for _, d in asked] == [True, False]
+    assert "Grok" in asked[0][0] and asked[0][0].startswith("[1] ")
+    assert "Codex" in asked[1][0] and asked[1][0].startswith("[2] ")
+    assert c.grok_sidebar is True and c.codex_faux_statusline is False
+
+
 def test_ask_components_asks_cc_then_codex(monkeypatch):
     # 向导：CC 题在前、Codex 题在后；默认值透传自 recommended_components；返回字段映射正确。
     from token_tracker import wizard
@@ -1099,6 +1122,7 @@ def test_ask_components_asks_cc_then_codex(monkeypatch):
     monkeypatch.setattr(wizard, "_has_cc", lambda: True)
     monkeypatch.setattr(wizard, "_has_codex", lambda: True)
     monkeypatch.setattr(wizard, "_has_kimi", lambda: False)  # 本机装有 Kimi，固定关掉、问题数稳定
+    monkeypatch.setattr(wizard, "_has_grok", lambda: False)
     monkeypatch.setattr(wizard, "recommended_components",
                         lambda: hooks.SetupComponents(cc_statusline=False, codex_faux_statusline=True))
 
@@ -1120,6 +1144,7 @@ def test_ask_components_cc_only(monkeypatch):
     monkeypatch.setattr(wizard, "_has_cc", lambda: True)
     monkeypatch.setattr(wizard, "_has_codex", lambda: False)
     monkeypatch.setattr(wizard, "_has_kimi", lambda: False)  # 本机装有 Kimi，固定关掉、问题数稳定
+    monkeypatch.setattr(wizard, "_has_grok", lambda: False)
     monkeypatch.setattr(wizard, "recommended_components", lambda: hooks.SetupComponents())
     monkeypatch.setattr(wizard, "_ask_yes_no", lambda message, default: calls.append(message) or True)
     c = wizard.ask_components()
@@ -1597,6 +1622,7 @@ def test_ask_components_kimi_question(monkeypatch):
     monkeypatch.setattr(wizard, "_has_cc", lambda: False)
     monkeypatch.setattr(wizard, "_has_codex", lambda: False)
     monkeypatch.setattr(wizard, "_has_kimi", lambda: True)
+    monkeypatch.setattr(wizard, "_has_grok", lambda: False)
     monkeypatch.setattr(wizard, "recommended_components",
                         lambda: hooks.SetupComponents(kimi_statusline=False))
     monkeypatch.setattr(wizard, "_ask_yes_no",
@@ -1618,7 +1644,7 @@ def test_setup_and_unsetup_grok_sidebar(tmp_path, monkeypatch):
     grok_dir = tmp_path / "grok-home"
     grok_dir.mkdir()
     _patch_grok_home(monkeypatch, grok_dir)
-    hooks._setup_grok_sidebar(quiet=True)
+    hooks._setup_grok_sidebar(hooks.SetupComponents(grok_sidebar=True), quiet=True)
     assert (grok_dir / "skills" / "tt-sidebar" / "SKILL.md").exists()
     hook = json.loads((grok_dir / "hooks" / "tt-sidebar.json").read_text(encoding="utf-8"))
     command = hook["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
@@ -1632,13 +1658,14 @@ def test_needs_update_detects_missing_grok_sidebar(tmp_path, monkeypatch):
     grok_dir = tmp_path / "grok-home"
     grok_dir.mkdir()
     _patch_grok_home(monkeypatch, grok_dir)
+    config.save_grok_sidebar(True)
     assert hooks.needs_update()
-    hooks._setup_grok_sidebar(quiet=True)
+    hooks._setup_grok_sidebar(hooks.SetupComponents(grok_sidebar=True), quiet=True)
     assert not hooks.needs_update()
 
 
 def test_is_setup_grok_only(tmp_path, monkeypatch):
-    # 只有 Grok 时：setup 后即可视为已配（无可选 statusline 组件）
+    # 只有 Grok 时：setup 写入 grok_sidebar 意图并装 Skill 后视为已配
     grok_dir = tmp_path / "grok-home"
     grok_dir.mkdir()
     _patch_grok_home(monkeypatch, grok_dir)
