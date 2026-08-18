@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 MAX_EVENT_BYTES = 4 * 1024 * 1024
-_AGENT_IDS = {"claude-code", "codex", "kimi"}
+_AGENT_IDS = {"claude-code", "codex", "kimi", "grok"}
 _SLASH_COMMAND_RE = re.compile(r"^/[A-Za-z0-9][A-Za-z0-9_-]*(:[A-Za-z0-9_-]+)?(\s|$)")
 
 
@@ -53,26 +53,32 @@ def prompt_fifo_path(session_id: str, channel_dir: str | os.PathLike[str]) -> st
 
 
 def prompt_event_from_hook(data: Any, agent_id: str) -> PromptEvent | None:
-    """把 CC/Codex/Kimi 的 UserPromptSubmit stdin 规范化为 sidebar 事件。"""
+    """把 CC/Codex/Kimi/Grok 的 UserPromptSubmit stdin 规范化为 sidebar 事件。
+
+    Grok hook 信封是 camelCase（`hookEventName` / `sessionId` / `promptId`），
+    事件名是 `user_prompt_submit`；同时兼容 Claude 风格 snake_case。
+    """
     if not isinstance(data, dict) or agent_id not in _AGENT_IDS:
         return None
-    if data.get("hook_event_name") != "UserPromptSubmit":
+    event_name = data.get("hook_event_name") or data.get("hookEventName")
+    if event_name not in ("UserPromptSubmit", "user_prompt_submit"):
         return None
-    session_id = data.get("session_id")
+    session_id = data.get("session_id") or data.get("sessionId")
     prompt = _prompt_text(data.get("prompt")).strip()
     if not isinstance(session_id, str) or not session_id.strip() or not prompt:
         return None
-    # CC/Kimi 的 slash command 本来就不会进入 transcript 提示词列表；事件流保持同一口径。
-    if agent_id in ("claude-code", "kimi") and _SLASH_COMMAND_RE.match(prompt):
+    # CC/Kimi/Grok 的 slash command 本来就不会进入 transcript 提示词列表；事件流保持同一口径。
+    if agent_id in ("claude-code", "kimi", "grok") and _SLASH_COMMAND_RE.match(prompt):
         return None
+    cwd = _string(data, "cwd") or _string(data, "workspaceRoot")
     return PromptEvent(
         session_id=session_id.strip(),
         prompt=prompt,
         agent_id=agent_id,
-        cwd=_string(data, "cwd"),
+        cwd=cwd,
         model=_string(data, "model"),
-        # Codex 使用 turn_id；Claude Code 的同类稳定标识叫 prompt_id。
-        turn_id=_string(data, "turn_id") or _string(data, "prompt_id"),
+        # Codex 使用 turn_id；Claude Code / Grok 的同类稳定标识叫 prompt_id / promptId。
+        turn_id=_string(data, "turn_id") or _string(data, "prompt_id") or _string(data, "promptId"),
     )
 
 

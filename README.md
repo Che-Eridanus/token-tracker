@@ -1,6 +1,6 @@
 # Token Tracker (tt)
 
-本地 AI Agent Token 消耗追踪/分析工具，支持 **Claude Code**、**Codex** 和 **Kimi Code**。
+本地 AI Agent Token 消耗追踪/分析工具，支持 **Claude Code**、**Codex**、**Kimi Code** 和 **Grok Build**。
 
 自定义 StatusLine 状态栏 + CLI Dashboard，实时查看 token 用量、等效成本、限额状态。
 
@@ -12,8 +12,8 @@
 
 ## 功能亮点
 
-- **多 Agent 统一追踪** — Claude Code + Codex + Kimi Code 统一读取，多 Agent 按来源分组
-- **状态栏集成** — Claude Code 用官方 StatusLine 接口；**Codex 业界首创伪 statusline 方案**（hook 注入两行真彩色状态栏，把官方未开放的能力在 Codex 里做了出来）；Kimi Code 用官方 `status_line` 接口
+- **多 Agent 统一追踪** — Claude Code + Codex + Kimi Code + Grok Build 统一读取，多 Agent 按来源分组
+- **状态栏集成** — Claude Code 用官方 StatusLine 接口；**Codex 业界首创伪 statusline 方案**（hook 注入两行真彩色状态栏，把官方未开放的能力在 Codex 里做了出来）；Kimi Code 用官方 `status_line` 接口。Grok Build 暂无官方 StatusLine，用量走本地 `updates.jsonl` 报表 + 可选 `tt sidebar`
 - **实时侧边栏** — `tt sidebar` 窄窗格常驻面板：全部活跃会话一屏总览（状态灯 + 最近提示词 + 「下一步」建议），点击会话直达对应 iTerm2 / tmux 窗格
 - **当前会话自动分屏** — Codex 中显式执行 `$tt-sidebar`，在原会话右侧自动打开 1/3 宽度的独立提示词侧边栏
 - **限额监控** — 实时 5h / 7d 配额百分比 + 重置倒计时
@@ -26,7 +26,7 @@
 
 ## StatusLine 状态栏
 
-`tt setup` 自动为 Claude Code、Codex 和 Kimi Code 配置状态栏，脚本更新时自动升级。
+`tt setup` 自动为 Claude Code、Codex 和 Kimi Code 配置状态栏，并为 Grok Build 安装 sidebar Skill / Hook；脚本更新时自动升级。
 
 ### Claude Code（官方接口）
 
@@ -103,7 +103,7 @@ Codex 官方暂不支持自定义 StatusLine。Token Tracker 通过 hook 注入�
 
 在终端分屏 / tmux 窄窗格里常驻，一屏总览本机所有 AI 会话：
 
-- **活跃会话列表** — 过去 5h 内有动静的会话（Claude Code + Codex + Kimi Code），按最近活动排序取前 10；头行显示状态灯、`项目名(分支)`、agent、模型与距上次活动时间
+- **活跃会话列表** — 过去 5h 内有动静的会话（Claude Code + Codex + Kimi Code + Grok Build），按最近活动排序取前 10；头行显示状态灯、`项目名(分支)`、agent、模型与距上次活动时间
 - **三地时钟** — 北京、洛杉矶、伦敦合并为一行，只显示城市与 `HH:MM`
 - **提示词历史** — 运行中、待确认、等输入会话保留最近 5 条，历史最多 1 行、最新最多 2 行；空闲会话只显示最新 1 条，不显示「下一步」
 - **状态灯** — 运行中（星形动画）/ 需要关注（工具调用无结果，大概率在等授权）/ 等输入 / 空闲
@@ -140,6 +140,19 @@ $tt-sidebar
 - 支持 iTerm2、Ghostty（≥ 1.3.0，macOS）与 tmux；iTerm2 / Ghostty 的 macOS「自动化」授权提示属预期。Kimi 会话内没有会话 ID 环境变量，启动器按「`cwd`（兼容旧版 `workDir`）等于当前目录、`updatedAt` 最新」定位当前会话。
 - hook 同样走本地 FIFO 推送，无 sidebar 时立即返回；新会话生效，`tt unsetup` 一并移除。
 
+### Grok Build 当前会话自动 1/3 分屏（`/skill:tt-sidebar`）
+
+`tt setup` 会把 `tt-sidebar` 安装为 Grok Build 用户级 Skill（`~/.grok/skills/tt-sidebar`），并写入 `~/.grok/hooks/tt-sidebar.json` 的 `UserPromptSubmit` hook。行为与 Codex / Kimi 版一致：当前会话右侧 1/3 宽度分屏，完整提示词实时倒序展示。Grok 工具子进程会注入 `GROK_SESSION_ID`，启动器优先用它定位会话。
+
+在 Grok 输入：
+
+```text
+/skill:tt-sidebar
+```
+
+- Grok TUI 没有官方自定义 StatusLine，用量请用 `tt status --grok` / `tt daily --grok` 查看。
+- hook 走本地 FIFO 推送，无 sidebar 时立即返回；`tt unsetup` 一并移除。
+
 ## 安装
 
 ```bash
@@ -161,7 +174,7 @@ curl -sSL https://raw.githubusercontent.com/stormzhang/token-tracker/main/instal
 ## 使用
 
 ```bash
-tt setup          # 配置状态栏，并安装 Codex / Kimi Code 的 tt-sidebar Skill / 提示词 Hook
+tt setup          # 配置状态栏，并安装 Codex / Kimi Code / Grok Build 的 tt-sidebar Skill / 提示词 Hook
 tt                # 过去一年 token 热力图 + 顶部三段概览（= tt daily）
 tt daily          # 同上（tt 无参即进 daily）
 tt status         # 今日消耗、5h/7d 额度与今日会话
@@ -174,7 +187,7 @@ tt unsetup        # 卸载并恢复安装前的配置
 tt --version      # 查看版本（-v / -V 同义）
 ```
 
-> 多 agent 环境下想只看某一个 agent 的报表，加 `--claude` / `--codex` / `--kimi` 即可（互斥），对 `status` / `daily` / `weekly` / `monthly` / `sessions` 均生效。例如 `tt daily --kimi` 只显示 Kimi Code 的热力图。会话内的 `daily` / `weekly` 默认已自动跟随当前会话的 agent，显式 flag 会覆盖该行为。
+> 多 agent 环境下想只看某一个 agent 的报表，加 `--claude` / `--codex` / `--kimi` / `--grok` 即可（互斥），对 `status` / `daily` / `weekly` / `monthly` / `sessions` 均生效。例如 `tt daily --grok` 只显示 Grok Build 的热力图。会话内的 `daily` / `weekly` 默认已自动跟随当前会话的 agent，显式 flag 会覆盖该行为。
 
 > 💡 `tt daily` 是 GitHub 风格的 token 贡献热力图（深浅绿方格）。在 Claude Code 会话里输入 `!tt daily` 即可看到彩色热力图 —— 用户主动用 `!` 执行的命令，Claude Code 会渲染其 24-bit 真彩色输出。
 
@@ -233,8 +246,10 @@ tt sessions --sort tokens --asc # 按 token 升序
 | Claude Code | `~/.claude/projects/*/` | JSONL（逐消息用量） |
 | Codex | `~/.codex/sessions/` | JSONL + SQLite |
 | Kimi Code | `~/.kimi-code/sessions/` | wire JSONL（每 turn 增量） |
+| Grok Build | `~/.grok/sessions/` | `updates.jsonl` 的 `turn_completed.usage`（每 turn 增量；官方 `costUsdTicks`） |
+| Grok 周额度 | `~/.grok/auth.json` + 官方 billing | SuperGrok / SuperGrok Heavy 统一周额度池（`tt status` 的 7d 条） |
 
-路径跨平台：Windows 下 `~` 解析到 `%USERPROFILE%`。设了 `CLAUDE_CONFIG_DIR` / `CODEX_HOME` / `KIMI_CODE_HOME` 环境变量（官方支持的自定义目录）时自动跟随。
+路径跨平台：Windows 下 `~` 解析到 `%USERPROFILE%`。设了 `CLAUDE_CONFIG_DIR` / `CODEX_HOME` / `KIMI_CODE_HOME` / `GROK_HOME` 环境变量（官方支持的自定义目录）时自动跟随。
 
 Token Tracker 对 Agent 数据**只读**，不做任何修改。
 

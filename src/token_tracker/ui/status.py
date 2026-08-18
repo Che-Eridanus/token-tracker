@@ -102,6 +102,9 @@ def _render_limits(rate_limits: dict, per_agent: dict) -> None:
         if rl.model:
             head.append("  Model: ", style=_S.dim)
             head.append(_model_short(rl.model.split(" (")[0]), style=_S.cost)  # CC 名带 (1M context)，去括号
+        if rl.plan_type:
+            head.append("  Plan: ", style=_S.dim)
+            head.append(rl.plan_type, style=_S.cost)
         blocks.append(head)
 
         table = Table(box=box.SIMPLE, show_header=False, show_edge=False, padding=(0, 1), expand=False)
@@ -110,8 +113,10 @@ def _render_limits(rate_limits: dict, per_agent: dict) -> None:
         table.add_column("", min_width=20)
         table.add_column("", justify="right", style=_S.dim)
         now_ts = datetime.now(UTC).timestamp()
-        for label, pct, resets in (("5h", rl.five_hour_pct, rl.five_hour_resets_at),
-                                   ("7d", rl.seven_day_pct, rl.seven_day_resets_at)):
+        five_label = rl.five_hour_label or "5h"
+        seven_label = rl.seven_day_label or "7d"
+        for label, pct, resets in ((five_label, rl.five_hour_pct, rl.five_hour_resets_at),
+                                   (seven_label, rl.seven_day_pct, rl.seven_day_resets_at)):
             if pct is None:
                 continue
             # reset 已过期（window 已滚但本次启动没拿到新数据）→ 显示 `reset --`，避免误导

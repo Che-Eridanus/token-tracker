@@ -301,6 +301,7 @@ def test_scan_sessions_caps_at_max_sessions(monkeypatch):
     monkeypatch.setattr(sidebar, "_scan_claude_sessions", lambda *a, **k: fake)
     monkeypatch.setattr(sidebar, "_scan_codex_sessions", lambda *a, **k: [])
     monkeypatch.setattr(sidebar, "_scan_kimi_sessions", lambda *a, **k: [])  # 不读真实 ~/.kimi-code
+    monkeypatch.setattr(sidebar, "_scan_grok_sessions", lambda *a, **k: [])  # 不读真实 ~/.grok
     got = sidebar.scan_sessions()
     assert len(got) == 10
     assert [s.session_id for s in got] == [f"s{i}" for i in range(10)]  # 最新的 10 个
@@ -1042,3 +1043,110 @@ def test_kimi_scan_truncates_prompts_and_falls_back_to_wd_name(tmp_path):
     got = _scan_kimi(sessions_dir, max_prompts=1)
     assert got[0].project == "myproj"
     assert [p.text for p in got[0].prompts] == ["第二条"]
+
+
+# --- Grok Build updates.jsonl ---
+
+def _grok_ts(seconds_ago: float = 60) -> int:
+    return int((datetime.now(UTC) - timedelta(seconds=seconds_ago)).timestamp())
+
+
+def _grok_user(text: str, seconds_ago: float = 60, index: int = 0) -> dict:
+    return {
+        "timestamp": _grok_ts(seconds_ago),
+        "method": "session/update",
+        "params": {
+            "update": {
+                "sessionUpdate": "user_message_chunk",
+                "content": {"type": "text", "text": text},
+                "_meta": {"modelId": "grok-4.6", "promptIndex": index},
+            }
+        },
+    }
+
+
+def _grok_tool(call_id: str, seconds_ago: float = 60, title: str = "read_file") -> dict:
+    return {
+        "timestamp": _grok_ts(seconds_ago),
+        "method": "session/update",
+        "params": {
+            "update": {
+                "sessionUpdate": "tool_call",
+                "toolCallId": call_id,
+                "title": title,
+            }
+        },
+    }
+
+
+def _grok_tool_done(call_id: str, seconds_ago: float = 60, status: str = "completed") -> dict:
+    return {
+        "timestamp": _grok_ts(seconds_ago),
+        "method": "session/update",
+        "params": {
+            "update": {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": call_id,
+                "status": status,
+            }
+        },
+    }
+
+
+def _write_grok_session(sessions_dir: Path, sid: str, rows: list[dict], cwd: str = "") -> Path:
+    from urllib.parse import quote
+    encoded = quote(cwd or "/tmp/myproj", safe="")
+    session_dir = sessions_dir / encoded / sid
+    session_dir.mkdir(parents=True, exist_ok=True)
+    updates = session_dir / "updates.jsonl"
+    _write_jsonl(updates, rows)
+    (session_dir / "summary.json").write_text(json.dumps({
+        "info": {"id": sid, "cwd": cwd or "/tmp/myproj"},
+        "current_model_id": "grok-4.6",
+        "head_branch": "main",
+        "updated_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+    }), encoding="utf-8")
+    return updates
+
+
+def _scan_grok(sessions_dir: Path, max_prompts: int | None = 3) -> list[LiveSession]:
+    now = datetime.now(UTC)
+    return sidebar._scan_grok_sessions(now - timedelta(hours=5), now, None, max_prompts,
+                                       sessions_dir=str(sessions_dir))
+
+
+def test_grok_scan_extracts_prompts_model_project_branch(tmp_path):
+    sessions_dir = tmp_path / "sessions"
+    _write_grok_session(sessions_dir, "sess-1", [
+        _grok_user("第一条提示词", 120, 0),
+        _grok_user("/skill:tt-sidebar", 90, 1),
+        _grok_user("第二条提示词", 70, 2),
+    ], cwd=str(tmp_path / "myproj"))
+    got = _scan_grok(sessions_dir)
+    assert len(got) == 1
+    s = got[0]
+    assert s.agent_id == "grok"
+    assert s.session_id == "sess-1"
+    assert s.project == "myproj"
+    assert s.model == "grok-4.6"
+    assert s.branch == "main"
+    assert [p.text for p in s.prompts] == ["第一条提示词", "第二条提示词"]
+
+
+def test_grok_scan_pending_tool_marks_attention(tmp_path):
+    sessions_dir = tmp_path / "sessions"
+    rows = [
+        _grok_user("跑个任务", 120, 0),
+        _grok_tool("c1", 100),
+    ]
+    _write_grok_session(sessions_dir, "sess-1", rows, cwd="/tmp/myproj")
+    assert _scan_grok(sessions_dir)[0].state == ATTENTION
+    rows.append(_grok_tool_done("c1", 90))
+    _write_grok_session(sessions_dir, "sess-1", rows, cwd="/tmp/myproj")
+    assert _scan_grok(sessions_dir)[0].state == WAITING
+
+
+def test_grok_scan_skips_sessions_outside_window(tmp_path):
+    sessions_dir = tmp_path / "sessions"
+    _write_grok_session(sessions_dir, "sess-old", [_grok_user("很早", 6 * 3600)])
+    assert _scan_grok(sessions_dir) == []

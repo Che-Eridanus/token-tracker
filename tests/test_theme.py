@@ -204,7 +204,7 @@ def test_should_run_wizard(monkeypatch):
 
 def test_in_agent_session_env_uses_only_hard_signals(monkeypatch):
     # 回归：kimi 目录启发式命中（同项目目录有活跃 kimi 会话）不得影响 wizard 判定
-    for var in ("CODEX_THREAD_ID", "CODEX_SANDBOX", "CLAUDECODE"):
+    for var in ("CODEX_THREAD_ID", "CODEX_SANDBOX", "CLAUDECODE", "GROK_SESSION_ID", "GROK_AGENT"):
         monkeypatch.delenv(var, raising=False)
     assert cli._in_agent_session_env() is False
     monkeypatch.setenv("CLAUDECODE", "1")

@@ -208,6 +208,47 @@ def test_kimi_skill_install_update_uninstall_roundtrip(tmp_path, monkeypatch):
     assert not skill_dir.exists()
 
 
+def test_grok_skill_install_update_uninstall_roundtrip(tmp_path, monkeypatch):
+    skill_dir = tmp_path / ".grok" / "skills" / "tt-sidebar"
+    monkeypatch.setattr(sidebar_install, "GROK_SKILL_DIR", str(skill_dir))
+    monkeypatch.setattr(sidebar_install.sys, "executable", "/first/python")
+
+    assert sidebar_install.grok_skill_needs_sync()
+    assert sidebar_install.install_grok_skill()
+    assert not sidebar_install.grok_skill_needs_sync()
+    content = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+    assert "name: tt-sidebar" in content
+    assert '"/first/python" -B -m token_tracker.sidebar_command split' in content
+    assert sidebar_install._SKILL_MARKER in content
+    assert not sidebar_install.install_grok_skill()
+
+    monkeypatch.setattr(sidebar_install.sys, "executable", "/new/python")
+    assert sidebar_install.grok_skill_needs_sync()
+    assert sidebar_install.install_grok_skill()
+    assert '"/new/python"' in (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+
+    assert sidebar_install.uninstall_grok_skill()
+    assert not (skill_dir / "SKILL.md").exists()
+    assert not skill_dir.exists()
+
+
+def test_grok_hook_writes_json_and_is_idempotent(tmp_path, monkeypatch):
+    path = tmp_path / ".grok" / "hooks" / "tt-sidebar.json"
+    monkeypatch.setattr(sidebar_install, "GROK_HOOKS_FILE", str(path))
+    monkeypatch.setattr(sidebar_install.sys, "executable", "/opt/python")
+
+    assert sidebar_install.grok_hooks_need_sync()
+    assert sidebar_install.install_grok_hooks()
+    data = json.loads(path.read_text(encoding="utf-8"))
+    command = data["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
+    assert "prompt-hook --agent grok" in command
+    assert '"/opt/python"' in command
+    assert not sidebar_install.install_grok_hooks()
+    assert sidebar_install.uninstall_grok_hooks()
+    assert not path.exists()
+    assert not sidebar_install.uninstall_grok_hooks()
+
+
 def test_kimi_hook_merges_into_config_toml_and_preserves_user(tmp_path, monkeypatch):
     path = tmp_path / ".kimi-code" / "config.toml"
     path.parent.mkdir()

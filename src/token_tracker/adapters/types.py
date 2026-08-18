@@ -127,6 +127,9 @@ class RateLimits:
     model: str = ""
     plan_type: str = ""
     context_window: int | None = None
+    # 默认 CC/Codex 的 5h/7d；Grok SuperGrok 周额度走 seven_day，标签改成 7d / 30d / 1d
+    five_hour_label: str = "5h"
+    seven_day_label: str = "7d"
 
 
 @dataclass

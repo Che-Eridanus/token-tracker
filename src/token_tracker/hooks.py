@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from importlib import resources
 
 from . import config, sidebar_install
-from .adapters.util import claude_home, codex_home, kimi_home
+from .adapters.util import claude_home, codex_home, grok_home, kimi_home
 from .analyzer import cost as _cost_mod
 from .i18n import t
 from .ui import themes
@@ -17,6 +17,7 @@ from .ui.console import get_console
 _CLAUDE = claude_home()  # CLAUDE_CONFIG_DIR 覆盖 / ~/.claude
 _CODEX = codex_home()    # CODEX_HOME 覆盖 / ~/.codex
 _KIMI = kimi_home()      # KIMI_CODE_HOME 覆盖 / ~/.kimi-code
+_GROK = grok_home()      # GROK_HOME 覆盖 / ~/.grok
 
 
 @dataclass
@@ -293,7 +294,8 @@ def is_setup() -> bool:
     has_cc = os.path.isdir(os.path.dirname(CLAUDE_SETTINGS))
     has_codex = os.path.isdir(CODEX_DIR)
     has_kimi = os.path.isdir(_KIMI)
-    if not has_cc and not has_codex and not has_kimi:
+    has_grok = os.path.isdir(_GROK)
+    if not has_cc and not has_codex and not has_kimi and not has_grok:
         return False
     if has_cc:
         intent = config.cc_statusline_intent()
@@ -317,6 +319,10 @@ def is_setup() -> bool:
             return False
         if intent and not kimi_statusline_active():
             return False
+    # Grok 无可选组件：只有 Grok 时必须跑过一次 setup（setup_version>0），才会装 sidebar Skill。
+    # 与其它 agent 共存时不挡 is_setup——Skill 由 needs_update / update_hook 静默补上。
+    if has_grok and not has_cc and not has_codex and not has_kimi and config.setup_version() < 1:
+        return False
     return True
 
 
@@ -469,6 +475,10 @@ def needs_update() -> bool:
     if os.path.isdir(_KIMI) and config.setup_version() >= 4:
         if sidebar_install.kimi_skill_needs_sync() or sidebar_install.kimi_hooks_need_sync():
             return True
+    # Grok 无可选 statusline 组件：Skill + UserPromptSubmit hook 随检测到 ~/.grok 即纳入自动同步
+    if os.path.isdir(_GROK):
+        if sidebar_install.grok_skill_needs_sync() or sidebar_install.grok_hooks_need_sync():
+            return True
     # setup_version 5 起，Kimi statusline（tui.toml [status_line].command）也属于 setup 产物。
     # 双因素哲学：意图为 True 才要求实装（None/False 不强求——None 由 is_setup 引导走 setup，
     # False 是用户明确不要）；版本落后或 tui command 漂移都由 update_hook 收敛。
@@ -496,6 +506,8 @@ def update_hook() -> None:
         _setup_codex_sidebar(quiet=True)
     if os.path.isdir(_KIMI) and config.setup_version() >= 4:
         _setup_kimi_sidebar(quiet=True)
+    if os.path.isdir(_GROK):
+        _setup_grok_sidebar(quiet=True)
     # 意图为 True 才收敛 Kimi statusline（重烘焙脚本 + 同步 tui command）；
     # 损坏 tui.toml 自动更新绝不覆盖，只在显式 setup 时提示（同 hooks.json 哲学）。
     if (
@@ -523,8 +535,9 @@ def setup(auto: bool = False, components: SetupComponents | None = None, quiet: 
     has_cc = os.path.isdir(os.path.dirname(CLAUDE_SETTINGS))
     has_codex = os.path.isdir(CODEX_DIR)
     has_kimi = os.path.isdir(_KIMI)
+    has_grok = os.path.isdir(_GROK)
 
-    if not has_cc and not has_codex and not has_kimi:
+    if not has_cc and not has_codex and not has_kimi and not has_grok:
         p(f"[red]{t('no_agent_install')}[/red]")
         return
 
@@ -553,6 +566,12 @@ def setup(auto: bool = False, components: SetupComponents | None = None, quiet: 
     else:
         if not auto:
             p(f"[dim]{t('kimi_not_found')}[/dim]")
+
+    if has_grok:
+        _setup_grok_sidebar(quiet)
+    else:
+        if not auto:
+            p(f"[dim]{t('grok_not_found')}[/dim]")
 
     # setup 真正落地了，写入当前引导版本——后续启动 cli 不再触发"老用户重新引导"。
     # early-return 分支（无 agent）不会到这，符合语义。
@@ -773,12 +792,39 @@ def _setup_kimi_sidebar(quiet: bool = False) -> None:
         p(f"[dim]{t('kimi_hook_hint')}[/dim]")
 
 
+def _setup_grok_sidebar(quiet: bool = False) -> None:
+    """Grok 端：安装 ~/.grok/skills 下的 tt-sidebar Skill + ~/.grok/hooks/tt-sidebar.json
+    的 UserPromptSubmit hook。Grok TUI 没有官方自定义 statusline，只装 sidebar。"""
+    p = (lambda *a, **k: None) if quiet else get_console().print
+    try:
+        skill_changed = sidebar_install.install_grok_skill()
+    except FileExistsError:
+        get_console().print(
+            f"[yellow]{t('sidebar_skill_conflict', path=sidebar_install.GROK_SKILL_DIR)}[/yellow]"
+        )
+        skill_changed = False
+    try:
+        hooks_changed = sidebar_install.install_grok_hooks()
+    except ValueError:
+        get_console().print(
+            f"[red]{t('grok_hooks_corrupt', path=sidebar_install.GROK_HOOKS_FILE)}[/red]"
+        )
+        hooks_changed = False
+    if skill_changed:
+        p(f"[green]✓[/green] {t('grok_skill_installed', path=sidebar_install.GROK_SKILL_DIR)}")
+    if hooks_changed:
+        p(f"[green]✓[/green] {t('grok_hooks_synced')}")
+    if skill_changed or hooks_changed:
+        p(f"[dim]{t('grok_hook_hint')}[/dim]")
+
+
 # --- unsetup ---
 
 def unsetup() -> None:
     has_cc = os.path.isdir(os.path.dirname(CLAUDE_SETTINGS))
     has_codex = os.path.isdir(CODEX_DIR)
     has_kimi = os.path.isdir(_KIMI)
+    has_grok = os.path.isdir(_GROK)
 
     if has_cc:
         _unsetup_claude()
@@ -788,7 +834,9 @@ def unsetup() -> None:
     if has_kimi:
         _unsetup_kimi_statusline()
         _unsetup_kimi_sidebar()
-    if not has_cc and not has_codex and not has_kimi:
+    if has_grok:
+        _unsetup_grok_sidebar()
+    if not has_cc and not has_codex and not has_kimi and not has_grok:
         get_console().print(f"[dim]{t('no_agent_detected')}[/dim]")
 
 
@@ -900,3 +948,19 @@ def _unsetup_kimi_sidebar() -> None:
         return
     if hook_removed:
         get_console().print(f"[green]✓[/green] {t('kimi_hooks_removed')}")
+
+
+def _unsetup_grok_sidebar() -> None:
+    if sidebar_install.uninstall_grok_skill():
+        get_console().print(
+            f"[green]✓[/green] {t('deleted_file', path=sidebar_install.GROK_SKILL_DIR)}"
+        )
+    try:
+        hook_removed = sidebar_install.uninstall_grok_hooks()
+    except ValueError:
+        get_console().print(
+            f"[red]{t('grok_hooks_corrupt_unsetup', path=sidebar_install.GROK_HOOKS_FILE)}[/red]"
+        )
+        return
+    if hook_removed:
+        get_console().print(f"[green]✓[/green] {t('grok_hooks_removed')}")

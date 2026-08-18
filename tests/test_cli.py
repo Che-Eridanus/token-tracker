@@ -53,6 +53,7 @@ def test_extract_agent_arg_maps_flags_to_ids():
     assert cli._extract_agent_arg(["daily", "--claude"]) == (["daily"], "claude-code")
     assert cli._extract_agent_arg(["--codex", "weekly"]) == (["weekly"], "codex")
     assert cli._extract_agent_arg(["--kimi", "daily"]) == (["daily"], "kimi")
+    assert cli._extract_agent_arg(["--grok", "status"]) == (["status"], "grok")
     assert cli._extract_agent_arg(["monthly"]) == (["monthly"], None)
     # 重复相同 flag 幂等；不同 flag 混用退出（下一用例覆盖）
     assert cli._extract_agent_arg(["--claude", "--claude", "status"]) == (["status"], "claude-code")
@@ -132,9 +133,11 @@ def test_asc_without_sort_respected():
 def test_current_session_agent_ignores_claude_config_dir(monkeypatch):
     # 回归：CLAUDE_CONFIG_DIR 是用户级配置变量（shell profile 长期 export 挪目录），
     # 不能当会话信号——否则独立终端被误判会话内（daily/weekly 被过滤、wizard 永不出现）。
-    for var in ("CODEX_THREAD_ID", "CODEX_SANDBOX", "CLAUDECODE", "CLAUDE_CONFIG_DIR"):
+    for var in ("CODEX_THREAD_ID", "CODEX_SANDBOX", "CLAUDECODE", "CLAUDE_CONFIG_DIR",
+                "GROK_SESSION_ID", "GROK_AGENT"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr(cli.kimi, "current_session_id_for_cwd", lambda **kw: "")
+    monkeypatch.setattr(cli.grok, "current_session_id_for_cwd", lambda **kw: "")
     assert cli._current_session_agent() is None
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/custom/claude")  # 仅配置变量 → 仍是独立终端
     assert cli._current_session_agent() is None
@@ -144,10 +147,19 @@ def test_current_session_agent_ignores_claude_config_dir(monkeypatch):
     assert cli._current_session_agent() == "codex"
 
 
+def test_current_session_agent_detects_grok_env(monkeypatch):
+    for var in ("CODEX_THREAD_ID", "CODEX_SANDBOX", "CLAUDECODE", "GROK_SESSION_ID", "GROK_AGENT"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(cli.kimi, "current_session_id_for_cwd", lambda **kw: "")
+    monkeypatch.setenv("GROK_SESSION_ID", "01abc")
+    assert cli._current_session_agent() == "grok"
+
+
 def test_current_session_agent_detects_kimi_via_fresh_cwd_session(monkeypatch):
     # Kimi 无会话环境变量：回退 state.json 中工作目录匹配且 updatedAt 新鲜的目录探测，且要带新鲜度参数
-    for var in ("CODEX_THREAD_ID", "CODEX_SANDBOX", "CLAUDECODE"):
+    for var in ("CODEX_THREAD_ID", "CODEX_SANDBOX", "CLAUDECODE", "GROK_SESSION_ID", "GROK_AGENT"):
         monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(cli.grok, "current_session_id_for_cwd", lambda **kw: "")
     calls: list[dict] = []
     monkeypatch.setattr(
         cli.kimi, "current_session_id_for_cwd",

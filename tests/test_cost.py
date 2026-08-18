@@ -406,6 +406,10 @@ def test_grok_pricing_and_retirement_routing(monkeypatch):
     assert cost.calculate_cost(flagship) == pytest.approx(1.25 + 2.5)
     coding = make_entry(model="grok-build-0.1", input_tokens=1_000_000, output_tokens=1_000_000)
     assert cost.calculate_cost(coding) == pytest.approx(1.0 + 2.0)
+    build = make_entry(model="grok-4.6-build", input_tokens=1_000_000, output_tokens=1_000_000)
+    assert cost.calculate_cost(build) == pytest.approx(1.0 + 2.0)
+    # grok-4.6 必须命中 build 档，不能被 grok-4 → grok-4.3 前缀吞掉
+    assert cost.calculate_cost(make_entry(model="grok-4.6", input_tokens=1_000_000)) == pytest.approx(1.0)
     # 退役别名 grok-code-fast-1 → build-0.1 价（¥ 无关，纯 USD）
     alias = make_entry(model="grok-code-fast-1", input_tokens=1_000_000, output_tokens=1_000_000)
     assert cost.calculate_cost(alias) == pytest.approx(3.0)
@@ -419,6 +423,6 @@ def test_gemini_and_grok_short_names():
     from token_tracker.ui.format import MODEL_SHORT
     for k in (
         "gemini-2.5-pro", "gemini-3-pro-preview", "gemini-3.5-flash",
-        "grok-4.3", "grok-build-0.1", "grok-code-fast-1",
+        "grok-4.3", "grok-4.6", "grok-4.6-build", "grok-build-0.1", "grok-code-fast-1",
     ):
         assert k in MODEL_SHORT, f"MODEL_SHORT missing {k}"

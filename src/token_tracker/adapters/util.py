@@ -33,6 +33,14 @@ def kimi_home() -> str:
     return os.path.expanduser("~/.kimi-code")
 
 
+def grok_home() -> str:
+    """Grok Build 配置/数据根目录：`GROK_HOME` 优先，否则 `~/.grok`（官方支持该环境变量覆盖）。"""
+    env = os.environ.get("GROK_HOME", "").strip()
+    if env:
+        return env
+    return os.path.expanduser("~/.grok")
+
+
 def iter_jsonl_dicts(path: Path | str) -> Iterator[dict]:
     """逐行读取 JSONL，只 yield dict 行。
 
@@ -100,6 +108,47 @@ def parse_epoch_ms(raw: object) -> datetime | None:
         return datetime.fromtimestamp(raw / 1000, UTC)
     except (OverflowError, OSError, ValueError):
         return None
+
+
+def parse_epoch(raw: object) -> datetime | None:
+    """epoch 秒或毫秒（>1e12 当毫秒）。Grok updates.jsonl 的 timestamp 是秒，_meta.agentTimestampMs 是毫秒。"""
+    if not isinstance(raw, (int, float)):
+        return None
+    try:
+        seconds = raw / 1000 if raw > 1e12 else raw
+        return datetime.fromtimestamp(seconds, UTC)
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def parse_iso_datetime(raw: object) -> datetime | None:
+    """ISO-8601 时间戳；容忍 Grok summary.json 的纳秒小数（截到微秒）和裸 Z。"""
+    if not isinstance(raw, str) or not raw:
+        return None
+    text = raw.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    # 2026-08-18T03:21:43.629239600+00:00 → 截小数到 6 位，fromisoformat 才能吃
+    if "." in text:
+        head, rest = text.split(".", 1)
+        digits = ""
+        tz = rest
+        for i, ch in enumerate(rest):
+            if ch.isdigit():
+                digits += ch
+            else:
+                tz = rest[i:]
+                break
+        else:
+            tz = ""
+        text = f"{head}.{digits[:6]}{tz}"
+    try:
+        timestamp = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.replace(tzinfo=UTC)
+    return timestamp.astimezone(UTC)
 
 
 def kimi_project_from_session_dir(session_dir: Path) -> str:

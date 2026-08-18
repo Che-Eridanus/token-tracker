@@ -67,6 +67,28 @@ def test_prompt_event_from_hook_validates_and_keeps_agent_filtering():
     assert claude_event is not None and claude_event.turn_id == "prompt-cc-1"
 
 
+def test_prompt_event_from_hook_grok_camel_case():
+    # Grok hook 信封是 camelCase，事件名是 user_prompt_submit
+    assert prompt_event_from_hook({
+        "hookEventName": "user_prompt_submit",
+        "sessionId": "g1",
+        "prompt": "from grok",
+        "workspaceRoot": "D:/proj",
+        "promptId": "pid-1",
+    }, "grok") == PromptEvent(
+        session_id="g1",
+        prompt="from grok",
+        agent_id="grok",
+        cwd="D:/proj",
+        turn_id="pid-1",
+    )
+    assert prompt_event_from_hook({
+        "hookEventName": "user_prompt_submit",
+        "sessionId": "g1",
+        "prompt": "/skill:tt-sidebar",
+    }, "grok") is None
+
+
 def test_prompt_event_from_hook_kimi_parts_payload():
     # Kimi 的 prompt 是 content parts 数组（实测 UserPromptSubmit stdin），无 model/turn_id
     data = {

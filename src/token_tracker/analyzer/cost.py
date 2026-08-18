@@ -44,7 +44,10 @@ _FAMILY_FALLBACK = (
     ("deepseek", "deepseek-v4-flash"),
     ("minimax", "MiniMax-M2"),
     ("mimo", "mimo-v2.5"),
-    # Grok：退役 slug 按官方路由兜底（grok-code-* → build-0.1；grok-4-fast/4.1-fast/grok-3 等 → grok-4.3）
+    # Grok：Grok Build 会话 modelUsage 是 grok-4.6-build（必须排在 grok-4 前面，避免被 4.3 旗舰价吞掉）；
+    # 退役 slug 按官方路由兜底（grok-code-* → build-0.1；grok-4-fast/4.1-fast/grok-3 等 → grok-4.3）
+    ("grok-4.6-build", "grok-4.6-build"),
+    ("grok-4.6", "grok-4.6-build"),
     ("grok-code", "grok-build-0.1"),
     ("grok-4", "grok-4.3"),
     ("grok", "grok-4.3"),
@@ -387,4 +390,8 @@ def _fallback_pricing() -> dict:
         "grok-4.3": _usd(1.25, 2.5, 0.2),
         "grok-build-0.1": _usd(1.0, 2.0, 0.2),
         "grok-code-fast-1": _usd(1.0, 2.0, 0.2),
+        # Grok Build 当前默认模型（会话 modelUsage 写 grok-4.6-build）；无官方分项价时按 coding 档兜底。
+        # 有 costUsdTicks 的 turn 走 UsageEntry.cost_usd，不会落到这张表。
+        "grok-4.6-build": _usd(1.0, 2.0, 0.2),
+        "grok-4.6": _usd(1.0, 2.0, 0.2),
     }

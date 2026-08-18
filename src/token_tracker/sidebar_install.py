@@ -1,4 +1,4 @@
-"""安装随包分发的 Codex/Kimi ``tt-sidebar`` Skill 与 Token Tracker 用户级 Hooks。"""
+"""安装随包分发的 Codex/Kimi/Grok ``tt-sidebar`` Skill 与 Token Tracker 用户级 Hooks。"""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import tomllib
 from collections.abc import Callable
 from importlib import resources
 
-from .adapters.util import codex_home, kimi_home
+from .adapters.util import codex_home, grok_home, kimi_home
 
 CODEX_HOOKS = os.path.join(codex_home(), "hooks.json")
 KIMI_CONFIG = os.path.join(kimi_home(), "config.toml")
@@ -659,4 +659,101 @@ def uninstall_kimi_statusline() -> bool:
             start -= 1
         del lines[start:end]
     _write_text_atomic(KIMI_TUI, "".join(lines))
+    return True
+
+
+# --- Grok Build（~/.grok/hooks/tt-sidebar.json + ~/.grok/skills/tt-sidebar） ---
+
+GROK_HOOKS_FILE = os.path.join(grok_home(), "hooks", "tt-sidebar.json")
+GROK_SKILL_DIR = os.path.join(grok_home(), "skills", "tt-sidebar")
+_GROK_SKILL_PACKAGE = "token_tracker.skills.tt_sidebar_grok"
+_GROK_SKILL_FILES = ("SKILL.md",)
+_GROK_HOOK_COMMAND_ACTION = "prompt-hook --agent grok"
+_GROK_HOOK_TOKEN = "token_tracker.sidebar_command prompt-hook --agent grok"
+
+
+def grok_skill_managed() -> bool:
+    return _skill_managed(GROK_SKILL_DIR)
+
+
+def grok_skill_needs_sync() -> bool:
+    return _skill_needs_sync(GROK_SKILL_DIR, _GROK_SKILL_PACKAGE, _GROK_SKILL_FILES)
+
+
+def install_grok_skill() -> bool:
+    return _install_skill(GROK_SKILL_DIR, _GROK_SKILL_PACKAGE, _GROK_SKILL_FILES)
+
+
+def uninstall_grok_skill() -> bool:
+    return _uninstall_skill(GROK_SKILL_DIR, _GROK_SKILL_FILES)
+
+
+def _grok_hook_payload() -> dict:
+    return {
+        "hooks": {
+            "UserPromptSubmit": [
+                {
+                    "hooks": [
+                        {
+                            "type": "command",
+                            "command": build_module_command(
+                                sys.executable or "python3", _GROK_HOOK_COMMAND_ACTION
+                            ),
+                            "timeout": 2,
+                        }
+                    ]
+                }
+            ]
+        }
+    }
+
+
+def _read_grok_hooks() -> dict | None:
+    """读 tt 托管的 Grok hook 文件；不存在返回 None；损坏抛 ValueError。"""
+    if not os.path.exists(GROK_HOOKS_FILE):
+        return None
+    try:
+        with open(GROK_HOOKS_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(GROK_HOOKS_FILE) from exc
+    if not isinstance(data, dict):
+        raise ValueError(GROK_HOOKS_FILE)
+    return data
+
+
+def grok_hooks_need_sync() -> bool:
+    try:
+        data = _read_grok_hooks()
+    except ValueError:
+        return False  # 损坏配置只在显式 setup 时提示，自动更新绝不覆盖
+    return data != _grok_hook_payload()
+
+
+def grok_hooks_present() -> bool:
+    try:
+        data = _read_grok_hooks()
+    except ValueError:
+        return False
+    if not data:
+        return False
+    return _GROK_HOOK_TOKEN in json.dumps(data)
+
+
+def install_grok_hooks() -> bool:
+    data = _read_grok_hooks()
+    payload = _grok_hook_payload()
+    if data == payload:
+        return False
+    _write_json_atomic(GROK_HOOKS_FILE, payload)
+    return True
+
+
+def uninstall_grok_hooks() -> bool:
+    if not os.path.exists(GROK_HOOKS_FILE):
+        return False
+    data = _read_grok_hooks()
+    if data is None or _GROK_HOOK_TOKEN not in json.dumps(data):
+        return False
+    os.remove(GROK_HOOKS_FILE)
     return True

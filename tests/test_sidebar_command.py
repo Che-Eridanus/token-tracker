@@ -20,7 +20,8 @@ def test_current_session_id_prefers_explicit_then_codex(monkeypatch):
 
 def test_current_session_id_falls_back_to_kimi_cwd_session(tmp_path, monkeypatch):
     # Kimi 会话内无 session id 环境变量 → 回退 state.json 中工作目录匹配且 updatedAt 最新的会话
-    for var in ("TT_SIDEBAR_SESSION_ID", "CODEX_THREAD_ID", "CLAUDE_SESSION_ID"):
+    for var in ("TT_SIDEBAR_SESSION_ID", "CODEX_THREAD_ID", "CLAUDE_SESSION_ID",
+                "GROK_SESSION_ID", "GROK_AGENT"):
         monkeypatch.delenv(var, raising=False)
     kimi_home_dir = tmp_path / ".kimi-code"
     proj = tmp_path / "proj"
@@ -36,8 +37,9 @@ def test_current_session_id_falls_back_to_kimi_cwd_session(tmp_path, monkeypatch
     _state("session_old", "2026-07-24T10:00:00.000Z")
     _state("session_new", "2026-07-24T11:00:00.000Z")
     _state("session_other_proj", "2026-07-24T12:00:00.000Z", work_dir=str(tmp_path / "elsewhere"))
-    from token_tracker.adapters import kimi
+    from token_tracker.adapters import grok, kimi
     monkeypatch.setattr(kimi, "SESSIONS_DIR", str(kimi_home_dir / "sessions"))
+    monkeypatch.setattr(grok, "current_session_id_for_cwd", lambda **kw: "")
     monkeypatch.chdir(proj)
 
     assert sidebar_command._current_session_id() == "session_new"

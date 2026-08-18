@@ -5,8 +5,8 @@ from rich.text import Text
 from .console import get_console
 from .theme import _S
 
-AGENT_SHORT = {"claude-code": "Claude", "codex": "Codex", "kimi": "Kimi"}
-AGENT_LABEL = {"claude-code": "Claude Code", "codex": "Codex", "kimi": "Kimi Code"}
+AGENT_SHORT = {"claude-code": "Claude", "codex": "Codex", "kimi": "Kimi", "grok": "Grok"}
+AGENT_LABEL = {"claude-code": "Claude Code", "codex": "Codex", "kimi": "Kimi Code", "grok": "Grok Build"}
 
 MODEL_SHORT = {
     "claude-fable-5": "Fable 5",
@@ -69,6 +69,8 @@ MODEL_SHORT = {
     "gemini-2.0-flash": "Gemini 2.0 Flash",
     # xAI Grok
     "grok-4.3": "Grok 4.3",
+    "grok-4.6": "Grok 4.6",
+    "grok-4.6-build": "Grok 4.6",
     "grok-build-0.1": "Grok Build",
     "grok-code-fast-1": "Grok Code",
 }

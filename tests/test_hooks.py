@@ -31,7 +31,12 @@ def _isolate_real_home(tmp_path, monkeypatch):
     monkeypatch.setattr(hooks, "CODEX_DIR", str(home / ".codex"))
     monkeypatch.setattr(hooks, "CODEX_CONFIG", str(home / ".codex" / "config.toml"))
     monkeypatch.setattr(hooks, "_KIMI", str(home / ".kimi-code"))
+    monkeypatch.setattr(hooks, "_GROK", str(home / ".grok"))
     monkeypatch.setattr(sidebar_install, "KIMI_CONFIG", str(home / ".kimi-code" / "config.toml"))
+    monkeypatch.setattr(sidebar_install, "GROK_HOOKS_FILE", str(home / ".grok" / "hooks" / "tt-sidebar.json"))
+    monkeypatch.setattr(
+        sidebar_install, "GROK_SKILL_DIR", str(home / ".grok" / "skills" / "tt-sidebar")
+    )
     monkeypatch.setattr(
         sidebar_install, "KIMI_SKILL_DIR", str(home / ".kimi-code" / "skills" / "tt-sidebar")
     )
@@ -1601,3 +1606,42 @@ def test_ask_components_kimi_question(monkeypatch):
     assert asked[0][0].startswith("[1] ")
     assert c.kimi_statusline is False
     assert c.cc_statusline is True and c.codex_faux_statusline is True
+
+
+def _patch_grok_home(monkeypatch, grok_dir):
+    monkeypatch.setattr(hooks, "_GROK", str(grok_dir))
+    monkeypatch.setattr(sidebar_install, "GROK_HOOKS_FILE", str(grok_dir / "hooks" / "tt-sidebar.json"))
+    monkeypatch.setattr(sidebar_install, "GROK_SKILL_DIR", str(grok_dir / "skills" / "tt-sidebar"))
+
+
+def test_setup_and_unsetup_grok_sidebar(tmp_path, monkeypatch):
+    grok_dir = tmp_path / "grok-home"
+    grok_dir.mkdir()
+    _patch_grok_home(monkeypatch, grok_dir)
+    hooks._setup_grok_sidebar(quiet=True)
+    assert (grok_dir / "skills" / "tt-sidebar" / "SKILL.md").exists()
+    hook = json.loads((grok_dir / "hooks" / "tt-sidebar.json").read_text(encoding="utf-8"))
+    command = hook["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
+    assert "prompt-hook --agent grok" in command
+    hooks._unsetup_grok_sidebar()
+    assert not (grok_dir / "skills" / "tt-sidebar" / "SKILL.md").exists()
+    assert not (grok_dir / "hooks" / "tt-sidebar.json").exists()
+
+
+def test_needs_update_detects_missing_grok_sidebar(tmp_path, monkeypatch):
+    grok_dir = tmp_path / "grok-home"
+    grok_dir.mkdir()
+    _patch_grok_home(monkeypatch, grok_dir)
+    assert hooks.needs_update()
+    hooks._setup_grok_sidebar(quiet=True)
+    assert not hooks.needs_update()
+
+
+def test_is_setup_grok_only(tmp_path, monkeypatch):
+    # 只有 Grok 时：setup 后即可视为已配（无可选 statusline 组件）
+    grok_dir = tmp_path / "grok-home"
+    grok_dir.mkdir()
+    _patch_grok_home(monkeypatch, grok_dir)
+    assert hooks.is_setup() is False
+    hooks.setup(quiet=True)
+    assert hooks.is_setup() is True

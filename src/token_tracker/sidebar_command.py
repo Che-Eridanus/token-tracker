@@ -22,7 +22,9 @@ def _current_session_id() -> str:
         os.environ.get("TT_SIDEBAR_SESSION_ID")
         or os.environ.get("CODEX_THREAD_ID")
         or os.environ.get("CLAUDE_SESSION_ID")
+        or os.environ.get("GROK_SESSION_ID")
         or _kimi_session_id_for_cwd()
+        or _grok_session_id_for_cwd()
     ).strip()
 
 
@@ -30,6 +32,13 @@ def _kimi_session_id_for_cwd() -> str:
     """委托 adapters.kimi 的共享实现（state cwd/workDir==当前 cwd 且 updatedAt 最新；不限新鲜度——
     用户刚提交提示词触发 Skill，该会话必是最新）。"""
     from .adapters.kimi import current_session_id_for_cwd
+
+    return current_session_id_for_cwd()
+
+
+def _grok_session_id_for_cwd() -> str:
+    """Grok 工具子进程通常有 GROK_SESSION_ID；这里只在环境变量缺失时按 cwd 回退。"""
+    from .adapters.grok import current_session_id_for_cwd
 
     return current_session_id_for_cwd()
 
@@ -111,7 +120,7 @@ def open_split() -> int:
     try:
         tracked_session_id = _current_session_id()
         if not tracked_session_id:
-            print("无法识别当前 Claude Code / Codex / Kimi Code 会话 ID。", file=sys.stderr)
+            print("无法识别当前 Claude Code / Codex / Kimi Code / Grok Build 会话 ID。", file=sys.stderr)
             return 1
         if pane := os.environ.get("TMUX_PANE"):
             ok, message = _open_tmux(pane, tracked_session_id)
@@ -132,7 +141,7 @@ def open_split() -> int:
 
 def current_sessions(session_id: str):
     """按会话 ID 精确过滤，并保留目标会话的全部提示词。不限 agent——
-    CC / Codex / Kimi 的 split 都走这里，按 session_id 过滤后天然只剩目标会话。"""
+    CC / Codex / Kimi / Grok 的 split 都走这里，按 session_id 过滤后天然只剩目标会话。"""
     from .sidebar import scan_sessions
     from .ui.sidebar import SPLIT_PROMPT_LIMIT
 
@@ -174,7 +183,7 @@ def run_current(session_id: str, once: bool = False) -> int:
 
 
 def run_prompt_hook(agent_id: str) -> int:
-    """把 Codex / Claude Code / Kimi 的 UserPromptSubmit stdin 尽力推送到当前 split。"""
+    """把 Codex / Claude Code / Kimi / Grok 的 UserPromptSubmit stdin 尽力推送到当前 split。"""
     from . import config
     from .sidebar_events import prompt_event_from_hook, send_prompt_event
 
@@ -196,7 +205,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     current.add_argument("session_id")
     current.add_argument("--once", action="store_true")
     prompt_hook = subparsers.add_parser("prompt-hook")
-    prompt_hook.add_argument("--agent", choices=("claude-code", "codex", "kimi"), required=True)
+    prompt_hook.add_argument("--agent", choices=("claude-code", "codex", "kimi", "grok"), required=True)
     return parser.parse_args(argv)
 
 

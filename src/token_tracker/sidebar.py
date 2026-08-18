@@ -8,6 +8,9 @@
 - Kimi wire jsonl（`~/.kimi-code/sessions/<wd_*>/<session_*>/agents/main/wire.jsonl`）——
   `turn.prompt`（origin.kind=="user"）是提示词来源；`usage.record` 给模型；
   `tool.call`/`tool.result` 配对判 pending；项目名取自同目录 state.json 的 cwd（兼容旧版 workDir）。
+- Grok updates.jsonl（`~/.grok/sessions/<urlencoded-cwd>/<session-id>/updates.jsonl`）——
+  `user_message_chunk` 是提示词来源；`tool_call`/`tool_call_update` 配对判 pending；
+  `turn_completed` / `agent_message_chunk` 给模型与回复；项目名取自同目录 summary.json。
 - 心跳 `config.STATUS_FILE`（CC statusline 每帧落盘）——`session_id` + `_received_at`
   判「正在跑」，白拿、零新增开销；Codex Stop hook 的终端定位单独落
   `config.TERMINAL_MAP_FILE`，读取时与 CC status 文件里的映射合并。
@@ -31,9 +34,11 @@ from .adapters import claude as claude_adapter
 from .adapters import codex as codex_adapter
 from .adapters.util import (
     claude_home,
+    grok_home,
     iter_jsonl_dicts,
     kimi_home,
     kimi_project_from_session_dir,
+    parse_epoch,
     parse_epoch_ms,
     project_from_cwd,
 )
@@ -64,6 +69,8 @@ _SLASH_COMMAND_RE = re.compile(r"^/[A-Za-z0-9][A-Za-z0-9_-]*(:[A-Za-z0-9_-]+)?(\
 _CODEX_SKIP_PREFIXES = ("<user_instructions", "<environment_context", "<ide_", "<permissions", "<turn_")
 # Kimi 里非「人敲的提示词」的内容前缀（cron 触发信封 / harness 注入 / 命令记录）
 _KIMI_SKIP_PREFIXES = ("<cron-fire", "<system-reminder", "<command-")
+# Grok 里非「人敲的提示词」的内容前缀（harness 注入 / 命令记录）
+_GROK_SKIP_PREFIXES = ("<system-reminder", "<command-", "<user_info>", "<git_status>")
 
 _CACHE_MAX = 512  # 解析缓存上限（常驻进程防无限增长，超了整体重建）
 
@@ -140,6 +147,21 @@ class _KimiParseState:
     last_event: datetime | None = None
 
 
+@dataclass
+class _GrokParseState:
+    session_id: str
+    project: str = "unknown"
+    prompts: list[Prompt] = field(default_factory=list)
+    pending_calls: set[str] = field(default_factory=set)
+    model: str = ""
+    last_reply: str = ""
+    pending_question: str = ""
+    last_event: datetime | None = None
+    branch: str = ""
+    _prompt_buf: list[str] = field(default_factory=list)
+    _prompt_index: int | None = None
+
+
 # 按 (path, max_prompts) → (mtime_ns, size, result) 缓存：相同条数且文件未变才复用。
 # 解析结果已经按 max_prompts 截断（None 表示保留全部），参数必须进 key，避免先查 2 条后
 # 再查 5 条或全部时仍只返回 2 条。
@@ -163,6 +185,8 @@ def scan_sessions(hours_back: int = DEFAULT_HOURS_BACK,
         sessions.extend(_scan_codex_sessions(cutoff, now, heartbeat, max_prompts, term_map=term_map))
     if agent_ids is None or "kimi" in agent_ids:
         sessions.extend(_scan_kimi_sessions(cutoff, now, heartbeat, max_prompts, term_map=term_map))
+    if agent_ids is None or "grok" in agent_ids:
+        sessions.extend(_scan_grok_sessions(cutoff, now, heartbeat, max_prompts, term_map=term_map))
     sessions.sort(key=lambda s: s.last_activity, reverse=True)
     return sessions[:max_sessions]
 
@@ -725,6 +749,180 @@ def _consume_kimi_loop_event(event: dict, state: _KimiParseState) -> None:
         call_id = event.get("toolCallId")
         if isinstance(call_id, str):
             state.pending_calls.discard(call_id)
+
+
+# --- Grok Build ---
+
+def _scan_grok_sessions(cutoff: datetime, now: datetime,
+                        heartbeat: tuple[str, datetime] | None,
+                        max_prompts: int | None,
+                        sessions_dir: str | None = None,
+                        term_map: dict[str, dict] | None = None) -> list[LiveSession]:
+    """扫描 `<GROK_HOME>/sessions/<urlencoded-cwd>/<session-id>/updates.jsonl`。
+    sessions_dir 供测试注入。Grok 没有会话注册表，活跃度靠事件时间窗口判断（同 Codex/Kimi）。"""
+    term_map = term_map or {}
+    base = Path(sessions_dir) if sessions_dir is not None else Path(grok_home()) / "sessions"
+    if not base.is_dir():
+        return []
+    sessions: list[LiveSession] = []
+    seen: set[str] = set()
+    for path in base.glob("*/*/updates.jsonl"):
+        mtime, stamp, parsed = _cache_get(path, max_prompts)
+        if mtime <= 0:
+            continue
+        mtime_dt = datetime.fromtimestamp(mtime, UTC)
+        if mtime_dt < cutoff:
+            continue
+        if parsed is None:
+            parsed = _parse_grok(path, max_prompts)
+            if parsed is None:
+                continue
+            if stamp is not None:
+                _cache_put(path, max_prompts, parsed, stamp)
+        if not parsed.prompts or parsed.session_id in seen:
+            continue
+        last_activity = parsed.last_event or mtime_dt
+        if last_activity < cutoff:
+            continue
+        seen.add(parsed.session_id)
+        sessions.append(LiveSession(
+            agent_id="grok",
+            session_id=parsed.session_id,
+            project=parsed.project,
+            last_activity=last_activity,
+            state=_infer_state(now, last_activity, parsed.pending_tool,
+                               _heartbeat_fresh(heartbeat, parsed.session_id, now)),
+            prompts=parsed.prompts,
+            model=parsed.model,
+            branch=parsed.branch,
+            terminal=term_map.get(parsed.session_id) or {},
+            next_hint=parsed.next_hint,
+        ))
+    return sessions
+
+
+def _parse_grok(path: Path, max_prompts: int | None) -> _Parsed | None:
+    from .adapters import grok as grok_adapter
+
+    session_dir = path.parent
+    summary = grok_adapter._read_json_dict(session_dir / "summary.json")
+    info = summary.get("info") if isinstance(summary.get("info"), dict) else {}
+    session_id = info.get("id") if isinstance(info.get("id"), str) else session_dir.name
+    project = grok_adapter._project_from_summary(summary, session_dir)
+    model = summary.get("current_model_id")
+    branch = summary.get("head_branch")
+    state = _GrokParseState(
+        session_id=session_id,
+        project=project,
+        model=model if isinstance(model, str) else "",
+        branch=branch if isinstance(branch, str) else "",
+    )
+    for data in iter_jsonl_dicts(path):
+        ts = parse_epoch(data.get("timestamp"))
+        if ts and (state.last_event is None or ts > state.last_event):
+            state.last_event = ts
+        update = grok_adapter._session_update(data)
+        if not update:
+            continue
+        _consume_grok_update(update, ts, state)
+    _flush_grok_prompt(state)
+    if not state.prompts:
+        return None
+    prompts = state.prompts if max_prompts is None else state.prompts[-max_prompts:]
+    return _Parsed(state.session_id, state.project, prompts, bool(state.pending_calls), state.model,
+                   branch=state.branch,
+                   next_hint=state.pending_question or _hint_text(state.last_reply),
+                   last_event=state.last_event)
+
+
+def _consume_grok_update(update: dict, ts: datetime | None, state: _GrokParseState) -> None:
+    kind = update.get("sessionUpdate")
+    if kind == "user_message_chunk":
+        _consume_grok_user_chunk(update, ts, state)
+        return
+    if kind in ("agent_message_chunk", "agent_thought_chunk"):
+        _flush_grok_prompt(state)
+        text = _grok_chunk_text(update)
+        if text.strip() and kind == "agent_message_chunk":
+            state.last_reply = text
+        meta = update.get("_meta") if isinstance(update.get("_meta"), dict) else {}
+        model = meta.get("modelId")
+        if isinstance(model, str) and model:
+            state.model = model
+        return
+    if kind == "tool_call":
+        _flush_grok_prompt(state)
+        call_id = update.get("toolCallId")
+        if isinstance(call_id, str) and call_id:
+            state.pending_calls.add(call_id)
+        title = update.get("title") or ""
+        name = ""
+        tool_meta = (update.get("_meta") or {}).get("x.ai/tool") if isinstance(update.get("_meta"), dict) else None
+        if isinstance(tool_meta, dict):
+            raw_name = tool_meta.get("name")
+            if isinstance(raw_name, str):
+                name = raw_name
+        if name == "ask_user_question" or title == "ask_user_question":
+            raw_input = update.get("rawInput") if isinstance(update.get("rawInput"), dict) else {}
+            question = _format_question(raw_input)
+            state.pending_question = question or state.pending_question
+        return
+    if kind == "tool_call_update":
+        status = (update.get("status") or "").lower()
+        if status in ("completed", "failed", "cancelled", "canceled"):
+            call_id = update.get("toolCallId")
+            if isinstance(call_id, str):
+                state.pending_calls.discard(call_id)
+        return
+    if kind == "turn_completed":
+        _flush_grok_prompt(state)
+        state.pending_calls.clear()
+        usage = update.get("usage")
+        if isinstance(usage, dict):
+            model_usage = usage.get("modelUsage")
+            if isinstance(model_usage, dict) and model_usage:
+                first = next(iter(model_usage), "")
+                if isinstance(first, str) and first:
+                    state.model = first
+
+
+def _consume_grok_user_chunk(update: dict, ts: datetime | None, state: _GrokParseState) -> None:
+    meta = update.get("_meta") if isinstance(update.get("_meta"), dict) else {}
+    index = meta.get("promptIndex")
+    if state._prompt_index is not None and index != state._prompt_index:
+        _flush_grok_prompt(state)
+    state._prompt_index = index if isinstance(index, int) else state._prompt_index
+    text = _grok_chunk_text(update)
+    if text:
+        state._prompt_buf.append(text)
+    model = meta.get("modelId")
+    if isinstance(model, str) and model:
+        state.model = model
+    if ts and (state.last_event is None or ts > state.last_event):
+        state.last_event = ts
+
+
+def _flush_grok_prompt(state: _GrokParseState) -> None:
+    if not state._prompt_buf:
+        state._prompt_index = None
+        return
+    text = "".join(state._prompt_buf).strip()
+    state._prompt_buf.clear()
+    state._prompt_index = None
+    if not text or text.startswith(_GROK_SKIP_PREFIXES) or _SLASH_COMMAND_RE.match(text):
+        return
+    state.pending_question = ""
+    state.prompts.append(Prompt(text=text, timestamp=state.last_event))
+
+
+def _grok_chunk_text(update: dict) -> str:
+    content = update.get("content")
+    if isinstance(content, dict) and content.get("type") == "text":
+        text = content.get("text")
+        return text if isinstance(text, str) else ""
+    if isinstance(content, str):
+        return content
+    return ""
 
 
 _HINT_MAX_LINES = 5   # 「下一步」显示上限（AskUserQuestion 格式化路径用；打分路径上限 3）
